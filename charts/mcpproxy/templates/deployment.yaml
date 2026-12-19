@@ -17,16 +17,26 @@ spec:
     metadata:
       labels:
         {{- include "mcpproxy.selectorLabels" . | nindent 8 }}
-      {{- if or .Values.config .Values.podAnnotations }}
+      {{- with .Values.podAnnotations }}
       annotations:
-        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
-        {{- if .Values.config }}
-        checksum/config: {{ .Values.config | toPrettyJson | sha256sum }}
-        {{- end }}
       {{- end }}
     spec:
+      {{- if .Values.config }}
+      # The app saves config writes back to its config file, so the file must
+      # live on the writable PVC: seed it once from the ConfigMap, after that
+      # the app owns it (edits go through the Web UI / PATCH /api/v1/config).
+      initContainers:
+        - name: seed-config
+          image: "{{ .Values.seedImage.repository }}:{{ .Values.seedImage.tag }}"
+          command: ["sh", "-c", "[ -f /data/mcp_config.json ] || cp /config-src/mcp_config.json /data/mcp_config.json"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config-src
+              readOnly: true
+      {{- end }}
       {{- with include "mcpproxy.serviceAccountName" . }}
       serviceAccountName: {{ . }}
       {{- end }}
@@ -50,9 +60,6 @@ spec:
           # Headless: no tray, so no Unix socket (it bypasses the API key).
           args:
             - --enable-socket=false
-            {{- if .Values.config }}
-            - --config=/config/mcp_config.json
-            {{- end }}
           env:
             # config.db, the index and the logs all live here.
             - name: MCPPROXY_DATA_DIR
@@ -115,11 +122,6 @@ spec:
             {{- if .Values.oauthTokenEncryption.existingSecret }}
             - name: oauth-key
               mountPath: /run/secrets/oauth-key
-              readOnly: true
-            {{- end }}
-            {{- if .Values.config }}
-            - name: config
-              mountPath: /config
               readOnly: true
             {{- end }}
       volumes:

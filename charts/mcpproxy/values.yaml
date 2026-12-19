@@ -36,11 +36,12 @@ apiKey:
 # cookie scheme; required once server_edition is on.
 publicUrl: ""
 
-# Contents of mcp_config.json, rendered into a ConfigMap mounted at
-# /config/mcp_config.json. Empty = no file: mcpproxy starts with defaults and
-# persists what the Web UI / REST API change into the data volume.
-# The ConfigMap is read-only: config writes from the UI do not reach the file.
-# Worth setting when an ingress fronts the app (docs/configuration.md):
+# Initial mcp_config.json, seeded onto the data volume ONCE (first start, only
+# if the file does not exist yet); afterwards the app owns the file and the UI
+# / PATCH /api/v1/config write persist into it. To re-apply a changed value,
+# delete /data/mcp_config.json (and restart the pod) - or drop the ConfigMap
+# entirely by emptying this key.
+# Worth seeding when an ingress fronts the app (docs/configuration.md):
 #   require_mcp_auth: true   # otherwise /mcp accepts anonymous callers
 #   trusted_hosts: [<hostname>]
 #   anonymous_profile: <profile>  # or read_only_mode / disable_management
@@ -103,6 +104,11 @@ extraEnv: []
 extraEnvFrom: []
 # extraEnvFrom:
 #   - secretRef: { name: proxy-creds }
+
+# Image used by the one-shot config seeder.
+seedImage:
+  repository: busybox
+  tag: "1.37"
 
 service:
   type: ClusterIP
