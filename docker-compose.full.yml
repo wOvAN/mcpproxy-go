@@ -1,0 +1,133 @@
+# MCPProxy - personal edition "full" + Docker isolation (in compose).
+#
+# What this is, and how it differs from ./docker-compose.yml:
+#   - personal edition (no `server` build tag): Web UI, OAuth client login, skills.
+#   - "full" runtime image: bash + node/npx + uv/uvx + git, so stdio servers from
+#     the catalog can actually run (the official server-edition image is distroless
+#     and cannot: every stdio spawn dies with MCPX_STDIO_SPAWN_ENOENT).
+#   - docker isolation: every stdio server runs as its own container on the
+#     sidecar `docker:dind` daemon (DOCKER_HOST=tcp://mcpproxy-dind:2375), not
+#     as a plain process inside the mcpproxy container.
+#
+# Security notes (read before exposing anything beyond localhost):
+#   - `mcpproxy-dind` is privileged. That is the blast-radius trade: a compromised
+#     MCP server escapes into the dind VM, NOT into the host daemon - the host
+#     docker socket is never mounted anywhere (project rule: no container gets
+#     the docker socket).
+#   - MCP server containers live on the dind daemon's internal bridge. They can
+#     reach the outside (package downloads) and, from there, anything reachable
+#     from the dind container - including this proxy's :8080 on the compose
+#     network. Keep the host binding at 127.0.0.1 and set MCPPROXY_API_KEY
+#     explicitly if you care about provenance of REST calls.
+#   - The Web UI and REST API always require the API key. MCP endpoints (/mcp)
+#     do not, unless `require_mcp_auth` is set in the seeded config.
+#
+# Usage:
+#   docker compose -f docker-compose.full.yml up -d --build
+#   # first start prints nothing about the key; read it from the config:
+#   docker compose -f docker-compose.full.yml exec mcpproxy \
+#     cat /data/mcp_config.json | jq -r .api_key
+#   # then open http://127.0.0.1:8080 (Web UI) or connect an MCP client.
+#
+# The seed below enables isolation; to flip it off at runtime instead of by
+# file edit, PATCH /api/v1/config {"docker_isolation":{"enabled":false}}.
+#
+# Isolation semantics (docs/docker-isolation.md): uvx/npx/pip commands are
+# rewritten to containers (default_images: ghcr.io/astral-sh/uv for python;
+# node runtime picked automatically). `docker run ...` server entries pass
+# through, still executed by the dind daemon. Cache volumes
+# (enable_cache_volume) speed up restarts and work here because dind is a
+# real daemon (unlike kubedock, where named volumes are ignored).
+
+name: mcpproxy-full
+
+services:
+  mcpproxy-dind:
+    image: docker:28-dind
+    # privileged is required for dockerd-in-container; this daemon only ever
+    # runs untrusted MCP workloads, and is where their escape boundary sits.
+    privileged: true
+    restart: unless-stopped
+    environment:
+      # Plain TCP on the internal compose network. Do NOT publish 2375 on a
+      # host interface - that would hand out root-equivalent control.
+      DOCKER_TLS_CERTDIR: ""
+    command: ["dockerd", "--host=tcp://0.0.0.0:2375", "--iptables=true"]
+    volumes:
+      - mcpproxy-dind-data:/var/lib/docker
+    tmpfs:
+      - /run
+      - /tmp
+    healthcheck:
+      test: ["CMD", "docker", "--host=tcp://127.0.0.1:2375", "info"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  mcpproxy:
+    # Build the full personal image from this repo by default; pull a
+    # prebuilt one instead with, e.g.:
+    #   MCPPROXY_FULL_IMAGE=registry.example.com/mcpproxy-personal-full:v0.77.0-full
+    image: ${MCPPROXY_FULL_IMAGE:-mcpproxy-personal-full:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.full
+    restart: unless-stopped
+    depends_on:
+      mcpproxy-dind:
+        condition: service_healthy
+    ports:
+      # Host binding stays loopback-only on purpose; use an SSH tunnel or put
+      # a reverse proxy in front if you need more.
+      - "127.0.0.1:${MCPPROXY_PORT:-8080}:8080"
+    environment:
+      MCPPROXY_DATA_DIR: /data
+      MCPPROXY_LISTEN: 0.0.0.0:8080
+      HEADLESS: "true"
+      MCPPROXY_TELEMETRY: "false"
+      # The isolation daemon. mcpproxy shells out to docker-cli (installed in
+      # this image) and talks to dind over the compose network.
+      DOCKER_HOST: tcp://mcpproxy-dind:2375
+      # Pin the API key instead of the auto-generated one if you want:
+      # MCPPROXY_API_KEY: change-me
+      # MCPPROXY_API_KEY_FILE: /run/secrets/api_key
+    # Seed docker_isolation into a first-run config, then start the core.
+    # MCPPROXY_DATA_DIR=/data makes mcp_config.json live on the data volume,
+    # so hot config saves (Web UI / REST) persist across restarts; the seed
+    # only applies when the file does not exist yet.
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        if [ ! -f /data/mcp_config.json ]; then
+          cat > /data/mcp_config.json <<'EOF'
+        {
+          "listen": "0.0.0.0:8080",
+          "enable_socket": false,
+          "docker_isolation": {
+            "enabled": true,
+            "mode": "docker",
+            "enable_cache_volume": true,
+            "memory_limit": "512m",
+            "cpu_limit": "1.0",
+            "timeout": "120s"
+          }
+        }
+        EOF
+        fi
+        exec mcpproxy serve --enable-socket=false
+    volumes:
+      - mcpproxy-data:/data
+    security_opt:
+      - no-new-privileges:true
+    # No cap_drop here: mcpproxy itself needs nothing special, but the value
+    # is nil against the privileged dind next door; keep defaults honest at
+    # the daemon boundary instead.
+    stop_grace_period: 60s
+    # distroless-style caveat does not apply (this is alpine), but mcpproxy
+    # exposes /healthz, so a curl healthcheck would work; left off to match
+    # ./docker-compose.yml semantics (process liveness == container liveness).
+
+volumes:
+  mcpproxy-data:
+  mcpproxy-dind-data:
