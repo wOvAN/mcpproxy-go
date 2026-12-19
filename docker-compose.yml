@@ -1,0 +1,46 @@
+# mcpproxy server edition (mirrors charts/mcpproxy defaults).
+# Published image instead of a local build: drop `build:` and set
+#   image: ghcr.io/smart-mcp-proxy/mcpproxy-server:v0.77.0
+
+services:
+  mcpproxy:
+    build: .
+    image: mcpproxy-server:local
+    # Headless: the tray socket bypasses the API key. Add
+    # --config=/config/mcp_config.json if you mount a prepared config below.
+    command:
+      - --enable-socket=false
+    environment:
+      # Everything lives here: config.db, index, logs, mcp_config.json.
+      MCPPROXY_DATA_DIR: /data
+      # Never open a browser; OAuth URLs go to the log.
+      HEADLESS: "true"
+      # Off here; the app's own default is on (telemetry.mcpproxy.app).
+      MCPPROXY_TELEMETRY: "false"
+      # Pin the key instead of the first-start auto-generation into /data:
+      # MCPPROXY_API_KEY: ${MCPPROXY_API_KEY}
+      # Or the file form (Docker secret), never both at once:
+      # MCPPROXY_API_KEY_FILE: /run/secrets/api_key
+      # Behind another reverse proxy: its networks (real client IPs, Secure
+      # cookies). Docker's default bridge net is 172.16.0.0/12.
+      # MCPPROXY_TRUSTED_PROXIES: 172.16.0.0/12
+      # Public base URL (IdP redirect_uri; needed for server_edition SSO):
+      # MCPPROXY_PUBLIC_URL: https://mcp.example.com
+    ports:
+      - "127.0.0.1:${MCPPROXY_PORT:-8080}:8080"
+    volumes:
+      - mcpproxy-data:/data
+      # Seed mcp_config.json: put it in ./config/ and mount the DIRECTORY,
+      # never a single file (config saves use rename(2)); the mount is
+      # read-only, so UI writes then stay in config.db only:
+      # - ./config:/config:ro
+    # The app needs no capabilities: it binds 8080 and writes only /data.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    # mcpproxy has a 60 s graceful-shutdown bound; the 10 s default cuts it short.
+    stop_grace_period: 60s
+    # No healthcheck: the image is distroless (no shell, curl or wget inside).
+
+volumes:
+  mcpproxy-data:
