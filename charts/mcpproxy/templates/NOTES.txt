@@ -1,0 +1,14 @@
+mcpproxy {{ .Values.image.tag }} installed as {{ include "mcpproxy.fullname" . }}.
+
+Web UI and REST API: http://{{ include "mcpproxy.fullname" . }}:{{ .Values.service.port }} (in-cluster).
+{{ if include "mcpproxy.secretName" . }}
+API key (X-API-Key header):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "mcpproxy.secretName" . }} \
+    -o jsonpath='{.data.{{ .Values.apiKey.secretKey }}}' | base64 -d
+{{ else }}
+No API key was provided; mcpproxy generated one into the data volume.
+{{ end }}
+Port-forward for local access:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "mcpproxy.fullname" . }} 8080:{{ .Values.service.port }}
+
+MCP endpoint for clients: http://<svc>:{{ .Values.service.port }}/mcp

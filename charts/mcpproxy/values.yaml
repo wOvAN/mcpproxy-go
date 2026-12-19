@@ -1,0 +1,156 @@
+# Resource names default to the release name.
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/smart-mcp-proxy/mcpproxy-server
+  # The image is the server edition (multi-user OAuth etc.); personal edition
+  # is a desktop app and is not published as an image.
+  tag: "v0.77.0"
+  pullPolicy: IfNotPresent
+  # Only needed for a private mirror of the ghcr image.
+  imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  # Name defaults to the release name. With create=false and a name, the pods
+  # use that existing ServiceAccount; with create=false and no name, the
+  # default SA of the namespace.
+  name: ""
+
+podAnnotations: {}
+  # For Prometheus: /metrics is admin-only, the scraper must send the global
+  # API key (Prometheus `authorization: {credentials: <api key>}`).
+
+# REST API key. Mounted as a file (MCPPROXY_API_KEY_FILE); a generated key
+# survives upgrades via lookup. With create=false and no existingSecret the
+# core generates its own key into /data/config.db and nobody can read it
+# without shell access to the volume - keep create=true in clusters.
+apiKey:
+  create: true
+  # Use your own Secret instead (it must carry the key named secretKey).
+  existingSecret: ""
+  secretKey: api_key
+
+# The app's public base URL as users reach it (https://mcp.example.com).
+# Sets MCPPROXY_PUBLIC_URL: source of the IdP redirect_uri and the Secure
+# cookie scheme; required once server_edition is on.
+publicUrl: ""
+
+# Contents of mcp_config.json, rendered into a ConfigMap mounted at
+# /config/mcp_config.json. Empty = no file: mcpproxy starts with defaults and
+# persists what the Web UI / REST API change into the data volume.
+# The ConfigMap is read-only: config writes from the UI do not reach the file.
+# Worth setting when an ingress fronts the app (docs/configuration.md):
+#   require_mcp_auth: true   # otherwise /mcp accepts anonymous callers
+#   trusted_hosts: [<hostname>]
+#   anonymous_profile: <profile>  # or read_only_mode / disable_management
+config: {}
+# config:
+#   require_mcp_auth: true
+#   logging: {enable_file: false, json_format: true}   # stdout only, parseable
+#   update_check: {enabled: false}                     # containers don't self-update
+#   observability:
+#     metrics: {enabled: true}                         # /metrics, admin key required
+#     tracing: {enabled: true, protocol: http, endpoint: otel-collector:4318}
+#   # Browser OAuth to upstream servers: the callback must hit the public
+#   # origin, not the pod's loopback (hot-reloadable).
+#   oauth_callback_base_url: https://mcp.example.com
+#   mcpServers:
+#     - name: github
+#       url: https://api.github.com/mcp
+#       protocol: http
+#       enabled: true
+#   # Multi-user SSO (server edition; see docs/operations/deploying-for-a-team.md).
+#   # Never put the secret here - reference one injected into the process env:
+#   server_edition:
+#     enabled: true            # forces require_mcp_auth on
+#     admin_emails: [admin@example.com]
+#     oauth:
+#       provider: oidc
+#       issuer_url: https://idp.example.com/realms/main
+#       client_id: mcpproxy
+#       client_secret: ${env:OIDC_CLIENT_SECRET}
+# # ...then inject it:
+# # extraEnvFrom:
+# #   - secretRef: { name: oidc-client-secret }   # key: OIDC_CLIENT_SECRET
+
+# Outbound telemetry to telemetry.mcpproxy.app (MCPPROXY_TELEMETRY).
+# Off by default here; the app's own default is on.
+telemetry:
+  enabled: false
+
+# CIDRs/IPs whose X-Forwarded-* headers are honoured (MCPPROXY_TRUSTED_PROXIES).
+# Behind an ingress this is what makes the activity log record real client IPs
+# instead of the proxy's: the ingress/pod network, e.g. the cluster pod CIDR
+# or the node IPs the proxy runs on.
+trustedProxies: []
+
+# Encrypts the upstream OAuth token rows in config.db (restart-gated).
+# The Secret must hold the base64 of a 32-byte key under secretKey.
+# Generate: openssl rand -base64 32
+# See docs/features/oauth-token-encryption.md.
+oauthTokenEncryption:
+  existingSecret: ""
+  secretKey: key
+
+# Raw env passthrough for everything the app reads from the environment
+# (docs/configuration.md "Environment variables"): MCPPROXY_TOOL_RESPONSE_MODE,
+# MCPPROXY_MAX_CONCURRENT_REQUESTS, MCPPROXY_AUDIT_LOG_*, DO_NOT_TRACK, ...
+extraEnv: []
+# extraEnv:
+#   - name: MCPPROXY_TOOL_RESPONSE_MODE
+#     value: compact
+extraEnvFrom: []
+# extraEnvFrom:
+#   - secretRef: { name: proxy-creds }
+
+service:
+  type: ClusterIP
+  port: 8080
+  # Fixed nodePort for type NodePort/LoadBalancer; empty = cluster-assigned.
+  nodePort: ""
+  # e.g. loadBalancerIP / external-dns / internal LB annotations.
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  # Empty = the cluster's default IngressClass.
+  annotations: {}
+  # Long-lived SSE on /events needs buffering off - with nginx-ingress:
+  #   nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  # (Traefik does not buffer SSE; nothing needed there.)
+  hosts:
+    - host: mcpproxy.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  # Reuse an existing PVC instead of creating one.
+  existingClaim: ""
+
+podSecurityContext: {}
+# The image runs as root by default, and mcpproxy requires /data to be owned by
+# the process uid. Non-root works with a StorageClass that applies fsGroup:
+#   podSecurityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532}
+containerSecurityContext: {}
+# capabilities: {drop: [ALL]}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

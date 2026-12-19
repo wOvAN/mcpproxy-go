@@ -1,0 +1,11 @@
+{{- if and .Values.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mcpproxy.fullname" . }}
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+data:
+  mcp_config.json: |
+    {{- .Values.config | toPrettyJson | nindent 4 }}
+{{- end }}

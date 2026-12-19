@@ -1,0 +1,7 @@
+apiVersion: v2
+name: mcpproxy
+description: MCPProxy - smart MCP proxy (server edition, official image)
+type: application
+version: 0.1.0
+appVersion: "0.77.0"
+kubeVersion: ">=1.22.0-0"

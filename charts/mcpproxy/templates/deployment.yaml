@@ -1,0 +1,159 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mcpproxy.fullname" . }}
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+spec:
+  # config.db is BBolt: single writer. One replica and Recreate, a
+  # RollingUpdate would have two pods fighting over the volume lock.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mcpproxy.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mcpproxy.selectorLabels" . | nindent 8 }}
+      {{- if or .Values.config .Values.podAnnotations }}
+      annotations:
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.config }}
+        checksum/config: {{ .Values.config | toPrettyJson | sha256sum }}
+        {{- end }}
+      {{- end }}
+    spec:
+      {{- with include "mcpproxy.serviceAccountName" . }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: false
+      {{- with .Values.image.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # mcpproxy's graceful-shutdown deadline is 60 s; the k8s default 30 s SIGKILLs it.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: mcpproxy
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Headless: no tray, so no Unix socket (it bypasses the API key).
+          args:
+            - --enable-socket=false
+            {{- if .Values.config }}
+            - --config=/config/mcp_config.json
+            {{- end }}
+          env:
+            # config.db, the index and the logs all live here.
+            - name: MCPPROXY_DATA_DIR
+              value: /data
+            # A container never opens a browser; OAuth URLs are printed to the log.
+            - name: HEADLESS
+              value: "true"
+            {{- with .Values.publicUrl }}
+            # Base URL of the app as seen by users (IdP redirect_uri, Secure
+            # cookies, connect snippets). Required in practice for server_edition.
+            - name: MCPPROXY_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if include "mcpproxy.secretName" . }}
+            - name: MCPPROXY_API_KEY_FILE
+              value: /run/secrets/api-key/{{ .Values.apiKey.secretKey }}
+            {{- end }}
+            {{- if not .Values.telemetry.enabled }}
+            - name: MCPPROXY_TELEMETRY
+              value: "false"
+            {{- end }}
+            {{- with .Values.trustedProxies }}
+            - name: MCPPROXY_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.oauthTokenEncryption.existingSecret }}
+            - name: MCPPROXY_OAUTH_TOKEN_ENCRYPTION_KEY_FILE
+              value: /run/secrets/oauth-key/{{ $.Values.oauthTokenEncryption.secretKey }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # The image is distroless (no shell), so only HTTP probes work.
+          # Both paths are keyless by design (see internal/server/server.go).
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- if include "mcpproxy.secretName" . }}
+            - name: api-key
+              mountPath: /run/secrets/api-key
+              readOnly: true
+            {{- end }}
+            {{- if .Values.oauthTokenEncryption.existingSecret }}
+            - name: oauth-key
+              mountPath: /run/secrets/oauth-key
+              readOnly: true
+            {{- end }}
+            {{- if .Values.config }}
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "mcpproxy.fullname" .) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if include "mcpproxy.secretName" . }}
+        - name: api-key
+          secret:
+            secretName: {{ include "mcpproxy.secretName" . }}
+        {{- end }}
+        {{- with .Values.oauthTokenEncryption.existingSecret }}
+        - name: oauth-key
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+        {{- if .Values.config }}
+        - name: config
+          configMap:
+            name: {{ include "mcpproxy.fullname" . }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
