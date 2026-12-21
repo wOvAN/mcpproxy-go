@@ -1,7 +1,11 @@
 {{- if and .Values.kubedock.enabled .Values.kubedock.networkPolicy.enabled }}
 # The kubedock server: only mcpproxy pods (and extraIngress) may use the
-# Docker API; it only needs the API server and DNS. Image pulls and pod
-# lifecycle are kubelet's business, not kubedock's.
+# Docker API. Ingress-only on purpose: kubedock needs unrestricted egress
+# to the API server, and its ClusterIP cannot be selected reliably - the
+# `kubernetes` service has no pod endpoints, so namespaceSelector does not
+# match it, and ipBlock egress to the service CIDR does not take effect
+# under Canal/Flannel. Image pulls and pod lifecycle are kubelet's
+# business, not kubedock's.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,7 +16,7 @@ spec:
   podSelector:
     matchLabels:
       {{- include "mcpproxy.kubedock.selectorLabels" . | nindent 6 }}
-  policyTypes: [Ingress, Egress]
+  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
@@ -23,26 +27,6 @@ spec:
         {{- end }}
       ports:
         - port: {{ .Values.kubedock.port }}
-          protocol: TCP
-  egress:
-    # Kubernetes API server. The `kubernetes` service has no pod endpoints
-    # (kube-proxy DNATs to the nodes), so namespaceSelector cannot match its
-    # ClusterIP - use ipBlock on the cluster service CIDR instead.
-    - to:
-        - ipBlock:
-            cidr: {{ .Values.kubedock.networkPolicy.serviceCIDR }}
-      ports:
-        - port: 443
-          protocol: TCP
-    # Cluster DNS.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - port: 53
-          protocol: UDP
-        - port: 53
           protocol: TCP
 ---
 # Pods kubedock creates (label kubedock: "true" on every managed resource):

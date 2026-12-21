@@ -224,15 +224,11 @@ kubedock:
   tolerations: []
   affinity: {}
   # NetworkPolicy for the kubedock pod (ingress only from mcpproxy pods and
-  # extraIngress; egress to the API server and DNS) and for the pods kubedock
-  # creates (label kubedock: "true": ingress only from the kubedock pod).
+  # extraIngress; egress unrestricted - the API server ClusterIP cannot be
+  # selected reliably, see the template) and for the pods kubedock creates
+  # (label kubedock: "true": ingress only from the kubedock pod).
   networkPolicy:
     enabled: true
-    # Cluster service CIDR (the API server's ClusterIP lives in it). The
-    # `kubernetes` service has no pod endpoints, so egress to it cannot use
-    # namespaceSelector - it needs an ipBlock. Check with:
-    #   kubectl get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}'
-    serviceCIDR: 10.43.0.0/16
     # Additional ingress sources for the kubedock API port, e.g.
     #   - namespaceSelector: { matchLabels: { name: ci } }
     extraIngress: []

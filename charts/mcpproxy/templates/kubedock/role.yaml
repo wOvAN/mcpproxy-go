@@ -30,6 +30,11 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["create", "list", "delete"]
+  {{- else }}
+  # Container cleanup always sweeps the container's ConfigMaps.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list", "delete"]
   {{- end }}
   {{- if .Values.kubedock.lock.enabled }}
   # --lock: leader election over a Lease named kubedock-lock.
