@@ -5,20 +5,21 @@
 #   - "full" runtime image: bash + node/npx + uv/uvx + git, so stdio servers from
 #     the catalog can actually run (the official server-edition image is distroless
 #     and cannot: every stdio spawn dies with MCPX_STDIO_SPAWN_ENOENT).
-#   - docker isolation: every stdio server runs as its own container on the
-#     sidecar `docker:dind` daemon (DOCKER_HOST=tcp://mcpproxy-dind:2375), not
-#     as a plain process inside the mcpproxy container.
+#   - docker isolation: every stdio server runs as its own container on a
+#     kubedock Docker-API shim (DOCKER_HOST=tcp://kubedock:2475), which runs
+#     containers as pods in the k8s namespace KUBEDOCK_NAMESPACE (default
+#     mcpproxy-test) - not as plain processes inside the mcpproxy container,
+#     and no longer on a privileged dind sidecar.
 #
 # Security notes (read before exposing anything beyond localhost):
-#   - `mcpproxy-dind` is privileged. That is the blast-radius trade: a compromised
-#     MCP server escapes into the dind VM, NOT into the host daemon - the host
-#     docker socket is never mounted anywhere (project rule: no container gets
-#     the docker socket).
-#   - MCP server containers live on the dind daemon's internal bridge. They can
-#     reach the outside (package downloads) and, from there, anything reachable
-#     from the dind container - including this proxy's :8080 on the compose
-#     network. Keep the host binding at 127.0.0.1 and set MCPPROXY_API_KEY
-#     explicitly if you care about provenance of REST calls.
+#   - No privileged container and no host docker socket anywhere. kubedock
+#     talks to the cluster API with the mounted kubeconfig (read-only); MCP
+#     server pods land in one namespace, bounded by that kubeconfig's RBAC
+#     and by --service-account-token=false (no SA token in workload pods).
+#   - MCP server pods can reach the outside (package downloads) and, from
+#     there, anything reachable from the cluster node. Keep the host binding
+#     at 127.0.0.1 and set MCPPROXY_API_KEY explicitly if you care about
+#     provenance of REST calls.
 #   - The Web UI and REST API always require the API key. MCP endpoints (/mcp)
 #     do not, unless `require_mcp_auth` is set in the seeded config.
 #
@@ -28,42 +29,47 @@
 #   docker compose -f docker-compose.full.yml exec mcpproxy \
 #     cat /data/mcp_config.json | jq -r .api_key
 #   # then open http://127.0.0.1:8080 (Web UI) or connect an MCP client.
+#   # kubedock needs reachability to the cluster API server (10.45.50.20:6443)
+#   # from this host and a kubeconfig at $HOME/.kube/config.
 #
 # The seed below enables isolation; to flip it off at runtime instead of by
 # file edit, PATCH /api/v1/config {"docker_isolation":{"enabled":false}}.
 #
 # Isolation semantics (docs/docker-isolation.md): uvx/npx/pip commands are
 # rewritten to containers (default_images: ghcr.io/astral-sh/uv for python;
-# node runtime picked automatically). `docker run ...` server entries pass
-# through, still executed by the dind daemon. Cache volumes
-# (enable_cache_volume) speed up restarts and work here because dind is a
-# real daemon (unlike kubedock, where named volumes are ignored).
+# node runtime picked automatically). Cache volumes (enable_cache_volume)
+# are backed by one PVC per volume (--named-volumes=pvc), so they persist
+# across container restarts.
 
 name: mcpproxy-full
 
 services:
-  mcpproxy-dind:
-    image: docker:28-dind
-    # privileged is required for dockerd-in-container; this daemon only ever
-    # runs untrusted MCP workloads, and is where their escape boundary sits.
-    privileged: true
+  kubedock:
+    # Docker-API shim: runs containers as pods in KUBEDOCK_NAMESPACE.
+    # ghcr.io/wovan/kubedock is private for anonymous pulls; use the local
+    # mirror instead with KUBEDOCK_IMAGE=registry.dev.lan/k8s/kubedock:0.24.0
+    image: ${KUBEDOCK_IMAGE:-ghcr.io/wovan/kubedock:0.24.0}
     restart: unless-stopped
-    environment:
-      # Plain TCP on the internal compose network. Do NOT publish 2375 on a
-      # host interface - that would hand out root-equivalent control.
-      DOCKER_TLS_CERTDIR: ""
-    command: ["dockerd", "--host=tcp://0.0.0.0:2375", "--iptables=true"]
+    command:
+      - server
+      - -n
+      - ${KUBEDOCK_NAMESPACE:-mcpproxy-test}
+      - --listen-addr
+      - 0.0.0.0:2475
+      # Flags verified in acceptance (24/24 scenarios on 0.24.0):
+      # no SA token in workload pods, PVC-backed named volumes,
+      # --memory becomes request+limit, reverse-proxy for --expose.
+      - --service-account-token=false
+      - --named-volumes=pvc
+      - --named-volume-size=1Gi
+      - --memory-as-limit
+      - --reverse-proxy
+      - --reapmax=0
+      - -v
+      - "2"
     volumes:
-      - mcpproxy-dind-data:/var/lib/docker
-    tmpfs:
-      - /run
-      - /tmp
-    healthcheck:
-      test: ["CMD", "docker", "--host=tcp://127.0.0.1:2375", "info"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 20s
+      # Read-only: kubedock only talks to the API server with it.
+      - ${HOME}/.kube/config:/root/.kube/config:ro
 
   mcpproxy:
     # Build the full personal image from this repo by default; pull a
@@ -75,20 +81,21 @@ services:
       dockerfile: Dockerfile.full
     restart: unless-stopped
     depends_on:
-      mcpproxy-dind:
-        condition: service_healthy
+      - kubedock
     ports:
       # Host binding stays loopback-only on purpose; use an SSH tunnel or put
-      # a reverse proxy in front if you need more.
-      - "127.0.0.1:${MCPPROXY_PORT:-8080}:8080"
+      # a reverse proxy in front if you need more. Host port 18097: a Windows
+      # AgentService holds 127.0.0.1:8080 on this host (docker cannot bind
+      # it, and the container silently runs without a published port).
+      - "127.0.0.1:18097:8080"
     environment:
       MCPPROXY_DATA_DIR: /data
       MCPPROXY_LISTEN: 0.0.0.0:8080
       HEADLESS: "true"
       MCPPROXY_TELEMETRY: "false"
       # The isolation daemon. mcpproxy shells out to docker-cli (installed in
-      # this image) and talks to dind over the compose network.
-      DOCKER_HOST: tcp://mcpproxy-dind:2375
+      # this image) and talks to kubedock over the compose network.
+      DOCKER_HOST: tcp://kubedock:2475
       # Pin the API key instead of the auto-generated one if you want:
       # MCPPROXY_API_KEY: change-me
       # MCPPROXY_API_KEY_FILE: /run/secrets/api_key
@@ -120,9 +127,6 @@ services:
       - mcpproxy-data:/data
     security_opt:
       - no-new-privileges:true
-    # No cap_drop here: mcpproxy itself needs nothing special, but the value
-    # is nil against the privileged dind next door; keep defaults honest at
-    # the daemon boundary instead.
     stop_grace_period: 60s
     # distroless-style caveat does not apply (this is alpine), but mcpproxy
     # exposes /healthz, so a curl healthcheck would work; left off to match
@@ -130,4 +134,3 @@ services:
 
 volumes:
   mcpproxy-data:
-  mcpproxy-dind-data:
