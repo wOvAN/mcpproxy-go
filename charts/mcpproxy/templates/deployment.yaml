@@ -41,7 +41,9 @@ spec:
         {{- if and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled }}
         # The server image is distroless and has no docker CLI, but mcpproxy
         # only shells out to `docker`. Stage the static binary into a shared
-        # emptyDir mounted at /usr/local/bin in the main container.
+        # emptyDir mounted at /opt/docker-cli (not /usr/local/bin: the
+        # mcpproxy binary lives there and an emptyDir mount would hide it)
+        # and put that directory on PATH.
         - name: stage-docker-cli
           image: "{{ .Values.kubedock.dockerCli.image.repository }}:{{ .Values.kubedock.dockerCli.image.tag }}"
           imagePullPolicy: {{ .Values.kubedock.dockerCli.image.pullPolicy }}
@@ -86,6 +88,11 @@ spec:
             # not to a local daemon.
             - name: DOCKER_HOST
               value: tcp://{{ include "mcpproxy.kubedock.fullname" . }}:{{ .Values.kubedock.port }}
+            {{- end }}
+            {{- if and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled }}
+            # Staged docker CLI (see the stage-docker-cli initContainer).
+            - name: PATH
+              value: /opt/docker-cli:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             {{- end }}
             {{- with .Values.publicUrl }}
             # Base URL of the app as seen by users (IdP redirect_uri, Secure
@@ -136,7 +143,7 @@ spec:
               mountPath: /data
             {{- if and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled }}
             - name: docker-cli
-              mountPath: /usr/local/bin
+              mountPath: /opt/docker-cli
             {{- end }}
             {{- if include "mcpproxy.secretName" . }}
             - name: api-key

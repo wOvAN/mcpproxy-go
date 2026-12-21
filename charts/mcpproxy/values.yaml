@@ -257,8 +257,8 @@ kubedock:
       cpu: "2"
       memory: 2Gi
   # Stage the docker CLI into the mcpproxy pod with an initContainer: the
-  # binary lands in a shared emptyDir mounted at /usr/local/bin. Disable if
-  # image.repository already ships a docker CLI.
+  # binary lands in a shared emptyDir mounted at /opt/docker-cli and put on
+  # PATH. Disable if image.repository already ships a docker CLI.
   dockerCli:
     enabled: true
     image:
