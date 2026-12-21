@@ -1,0 +1,86 @@
+# Prod values for the k8s-dev01 cluster (namespace: mcpproxy).
+#
+#   helm install mcpproxy charts/mcpproxy -n mcpproxy \
+#     -f charts/mcpproxy/values-k8s-dev-lan.yaml
+#
+# Full personal edition (bash/node/uvx/git + docker-cli in the image) with
+# kubedock docker isolation; ingress via traefik at https://mcp.k8s.dev.lan
+# (cert-manager `internal` CA issuer). Data on local-path-ssd02.
+
+image:
+  repository: registry.dev.lan/k8s/mcpproxy-personal-full
+  tag: main
+  pullPolicy: IfNotPresent
+
+publicUrl: https://mcp.k8s.dev.lan
+
+telemetry:
+  enabled: false
+
+# Seed once (first start only); afterwards the app owns the file.
+# require_mcp_auth because the ingress fronts the app; trusted_hosts pins
+# the public hostname. docker_isolation talks to the kubedock Service.
+config:
+  require_mcp_auth: true
+  trusted_hosts:
+    - mcp.k8s.dev.lan
+  docker_isolation:
+    enabled: true
+    mode: docker
+    enable_cache_volume: true
+    memory_limit: 512m
+    cpu_limit: "1.0"
+    timeout: 120s
+  mcpServers:
+    - name: fetch
+      command: uvx
+      args: ["mcp-server-fetch"]
+      protocol: stdio
+      enabled: true
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: internal
+    # Traefik streams responses unbuffered, so SSE on /events needs no
+    # buffering/timeout annotations here.
+  hosts:
+    - host: mcp.k8s.dev.lan
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - hosts:
+        - mcp.k8s.dev.lan
+      secretName: mcp-k8s-dev-lan-tls
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: local-path-ssd02
+  accessModes:
+    - ReadWriteOnce
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+kubedock:
+  enabled: true
+  image:
+    repository: registry.dev.lan/k8s/kubedock
+    tag: "0.24.0"
+    pullPolicy: IfNotPresent
+  # The full image ships docker-cli natively - no staging initContainer.
+  dockerCli:
+    enabled: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
