@@ -25,8 +25,12 @@ spec:
         - port: {{ .Values.kubedock.port }}
           protocol: TCP
   egress:
-    # Kubernetes API server (kubernetes.default, kube-system).
+    # Kubernetes API server: the `kubernetes` service lives in the default
+    # namespace on RKE2 (kube-system on vanilla installs), so allow both.
     - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: default
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
