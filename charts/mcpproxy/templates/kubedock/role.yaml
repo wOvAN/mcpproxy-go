@@ -1,0 +1,40 @@
+{{- if .Values.kubedock.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "mcpproxy.kubedock.fullname" . }}
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+rules:
+  # Pods are the containers: create, watch for status (informer), log and
+  # attach/exec through the API server.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/attach", "pods/exec"]
+    verbs: ["create"]
+  # Named volumes (--named-volumes=pvc) are one PVC per docker volume.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create", "get", "list", "delete"]
+  # Services for exposed container ports (reverse-proxy / port-forward).
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create", "get", "list", "delete"]
+  {{- if .Values.kubedock.preArchive }}
+  # --pre-archive stages files in ConfigMaps before starting a container.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "list", "delete"]
+  {{- end }}
+  {{- if .Values.kubedock.lock.enabled }}
+  # --lock: leader election over a Lease named kubedock-lock.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  {{- end }}
+{{- end }}

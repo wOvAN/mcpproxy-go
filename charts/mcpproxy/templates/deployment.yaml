@@ -22,11 +22,12 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      {{- if .Values.config }}
-      # The app saves config writes back to its config file, so the file must
-      # live on the writable PVC: seed it once from the ConfigMap, after that
-      # the app owns it (edits go through the Web UI / PATCH /api/v1/config).
+      {{- if or .Values.config (and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled) }}
       initContainers:
+        {{- if .Values.config }}
+        # The app saves config writes back to its config file, so the file must
+        # live on the writable PVC: seed it once from the ConfigMap, after that
+        # the app owns it (edits go through the Web UI / PATCH /api/v1/config).
         - name: seed-config
           image: "{{ .Values.seedImage.repository }}:{{ .Values.seedImage.tag }}"
           command: ["sh", "-c", "[ -f /data/mcp_config.json ] || cp /config-src/mcp_config.json /data/mcp_config.json"]
@@ -36,6 +37,19 @@ spec:
             - name: config
               mountPath: /config-src
               readOnly: true
+        {{- end }}
+        {{- if and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled }}
+        # The server image is distroless and has no docker CLI, but mcpproxy
+        # only shells out to `docker`. Stage the static binary into a shared
+        # emptyDir mounted at /usr/local/bin in the main container.
+        - name: stage-docker-cli
+          image: "{{ .Values.kubedock.dockerCli.image.repository }}:{{ .Values.kubedock.dockerCli.image.tag }}"
+          imagePullPolicy: {{ .Values.kubedock.dockerCli.image.pullPolicy }}
+          command: ["cp", "/usr/local/bin/docker", "/cli/docker"]
+          volumeMounts:
+            - name: docker-cli
+              mountPath: /cli
+        {{- end }}
       {{- end }}
       {{- with include "mcpproxy.serviceAccountName" . }}
       serviceAccountName: {{ . }}
@@ -67,6 +81,12 @@ spec:
             # A container never opens a browser; OAuth URLs are printed to the log.
             - name: HEADLESS
               value: "true"
+            {{- if .Values.kubedock.enabled }}
+            # Docker isolation talks to kubedock (pods in this namespace),
+            # not to a local daemon.
+            - name: DOCKER_HOST
+              value: tcp://{{ include "mcpproxy.kubedock.fullname" . }}:{{ .Values.kubedock.port }}
+            {{- end }}
             {{- with .Values.publicUrl }}
             # Base URL of the app as seen by users (IdP redirect_uri, Secure
             # cookies, connect snippets). Required in practice for server_edition.
@@ -114,6 +134,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled }}
+            - name: docker-cli
+              mountPath: /usr/local/bin
+            {{- end }}
             {{- if include "mcpproxy.secretName" . }}
             - name: api-key
               mountPath: /run/secrets/api-key
@@ -146,6 +170,10 @@ spec:
         - name: config
           configMap:
             name: {{ include "mcpproxy.fullname" . }}
+        {{- end }}
+        {{- if and .Values.kubedock.enabled .Values.kubedock.dockerCli.enabled }}
+        - name: docker-cli
+          emptyDir: {}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

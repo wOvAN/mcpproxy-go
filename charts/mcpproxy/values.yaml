@@ -160,3 +160,108 @@ resources:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# kubedock: a Docker-API shim that runs containers as pods in this namespace.
+# When enabled, the chart deploys kubedock (ghcr.io/wovan/kubedock, fork
+# release 0.24.0), points the mcpproxy pod at it via DOCKER_HOST and stages
+# the docker CLI into the mcpproxy pod (the server image is distroless and
+# has no CLI; mcpproxy only shells out to `docker`). Docker isolation then
+# works if the seeded config turns it on, e.g. under `config:`:
+#   docker_isolation:
+#     enabled: true
+#     mode: docker
+#     enable_cache_volume: true
+#     memory_limit: 512m
+#     cpu_limit: 1.0
+#     timeout: 120s
+# The flags below are the set verified in acceptance (24/24 scenarios).
+kubedock:
+  enabled: false
+  image:
+    repository: ghcr.io/wovan/kubedock
+    tag: "0.24.0"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 2475
+  # Pods kubedock creates run as this ServiceAccount of the namespace.
+  # `default` is fine; the token is not mounted (serviceAccountToken: false).
+  podServiceAccount: default
+  # Mount the SA token in deployed pods. Keep false: the token is not needed
+  # by MCP servers and would leak cluster credentials into every container.
+  serviceAccountToken: false
+  # Back docker volumes with one PVC per volume (needs PVC rights in the Role).
+  namedVolumes: pvc
+  namedVolumeSize: 1Gi
+  # --memory becomes both request and limit (mcpproxy passes --memory).
+  memoryAsLimit: true
+  # Proxy exposed container ports back through kubedock's own host.
+  reverseProxy: true
+  # 0 disables the reaper: mcpproxy removes its containers itself. Set a
+  # duration (e.g. 60m) to reap leaked pods.
+  reapmax: "0"
+  pullPolicy: ifnotpresent
+  verbosity: "1"
+  # Exclusive namespace lock via a Lease (single kubedock per namespace).
+  lock:
+    enabled: false
+  # Pre-archive support (file copy without starting containers). Off by
+  # default; enabling it grants ConfigMap create/list/delete in the Role.
+  preArchive: false
+  # Appended verbatim to the server command line.
+  extraArgs: []
+  serviceAccount:
+    create: true
+    name: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  podSecurityContext: {}
+  containerSecurityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # NetworkPolicy for the kubedock pod (ingress only from mcpproxy pods and
+  # extraIngress; egress to the API server and DNS) and for the pods kubedock
+  # creates (label kubedock: "true": ingress only from the kubedock pod).
+  networkPolicy:
+    enabled: true
+    # Additional ingress sources for the kubedock API port, e.g.
+    #   - namespaceSelector: { matchLabels: { name: ci } }
+    extraIngress: []
+  # Namespace-wide ResourceQuota: caps EVERYTHING in the namespace, including
+  # mcpproxy itself. Opt-in only; size it for the whole namespace.
+  quota:
+    enabled: false
+    hard: {}
+    # Example:
+    #   requests.cpu: "4"
+    #   requests.memory: 8Gi
+    #   limits.cpu: "8"
+    #   limits.memory: 16Gi
+    #   pods: "20"
+    #   persistentvolumeclaims: "10"
+  # LimitRange defaults for pods without explicit resources (kubedock pods
+  # only get resources when --memory/--cpus are passed). Opt-in only.
+  limitRange:
+    enabled: false
+    default:
+      cpu: 250m
+      memory: 256Mi
+    defaultRequest:
+      cpu: 100m
+      memory: 128Mi
+    max:
+      cpu: "2"
+      memory: 2Gi
+  # Stage the docker CLI into the mcpproxy pod with an initContainer: the
+  # binary lands in a shared emptyDir mounted at /usr/local/bin. Disable if
+  # image.repository already ships a docker CLI.
+  dockerCli:
+    enabled: true
+    image:
+      repository: docker
+      tag: cli
+      pullPolicy: IfNotPresent

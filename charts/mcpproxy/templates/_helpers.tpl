@@ -30,3 +30,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ include "mcpproxy.fullname" . }}
 {{- end -}}
 {{- end -}}
+
+{{- define "mcpproxy.kubedock.fullname" -}}
+{{- printf "%s-%s" (include "mcpproxy.fullname" .) "kubedock" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "mcpproxy.kubedock.selectorLabels" -}}
+app.kubernetes.io/name: kubedock
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "mcpproxy.kubedock.serviceAccountName" -}}
+{{- if .Values.kubedock.serviceAccount.create -}}
+{{ .Values.kubedock.serviceAccount.name | default (include "mcpproxy.kubedock.fullname" .) }}
+{{- else -}}
+{{ .Values.kubedock.serviceAccount.name | default "" }}
+{{- end -}}
+{{- end -}}

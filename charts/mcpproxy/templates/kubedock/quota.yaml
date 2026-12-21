@@ -1,0 +1,12 @@
+{{- if and .Values.kubedock.enabled .Values.kubedock.quota.enabled }}
+# Namespace-wide: caps everything in the namespace, not just kubedock pods.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "mcpproxy.kubedock.fullname" . }}-quota
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.kubedock.quota.hard | nindent 4 }}
+{{- end }}

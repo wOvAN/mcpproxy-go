@@ -1,0 +1,23 @@
+{{- if and .Values.kubedock.enabled .Values.kubedock.limitRange.enabled }}
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ include "mcpproxy.kubedock.fullname" . }}-limitrange
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      {{- with .Values.kubedock.limitRange.default }}
+      default:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.kubedock.limitRange.defaultRequest }}
+      defaultRequest:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.kubedock.limitRange.max }}
+      max:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

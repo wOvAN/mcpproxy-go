@@ -1,0 +1,67 @@
+{{- if and .Values.kubedock.enabled .Values.kubedock.networkPolicy.enabled }}
+# The kubedock server: only mcpproxy pods (and extraIngress) may use the
+# Docker API; it only needs the API server and DNS. Image pulls and pod
+# lifecycle are kubelet's business, not kubedock's.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "mcpproxy.kubedock.fullname" . }}
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "mcpproxy.kubedock.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "mcpproxy.selectorLabels" . | nindent 14 }}
+        {{- range .Values.kubedock.networkPolicy.extraIngress }}
+        - {{- toYaml . | nindent 10 }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.kubedock.port }}
+          protocol: TCP
+  egress:
+    # Kubernetes API server (kubernetes.default, kube-system).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 443
+          protocol: TCP
+    # Cluster DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# Pods kubedock creates (label kubedock: "true" on every managed resource):
+# only the kubedock pod may reach them directly (reverse-proxy); the Docker
+# API is the only supported door. Egress stays unrestricted - the workloads
+# are arbitrary MCP servers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "mcpproxy.kubedock.fullname" . }}-containers
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      kubedock: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "mcpproxy.kubedock.selectorLabels" . | nindent 14 }}
+{{- end }}

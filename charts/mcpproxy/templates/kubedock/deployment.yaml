@@ -1,0 +1,94 @@
+{{- if .Values.kubedock.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mcpproxy.kubedock.fullname" . }}
+  labels:
+    {{- include "mcpproxy.labels" . | nindent 4 }}
+spec:
+  # One instance per namespace (the -n scope is the whole namespace).
+  replicas: {{ .Values.kubedock.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mcpproxy.kubedock.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mcpproxy.kubedock.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with include "mcpproxy.kubedock.serviceAccountName" . }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      # The token is how kubedock talks to the API server.
+      automountServiceAccountToken: true
+      securityContext:
+        {{- toYaml .Values.kubedock.podSecurityContext | nindent 8 }}
+      containers:
+        - name: kubedock
+          image: "{{ .Values.kubedock.image.repository }}:{{ .Values.kubedock.image.tag }}"
+          imagePullPolicy: {{ .Values.kubedock.image.pullPolicy }}
+          {{- with .Values.kubedock.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          args:
+            - server
+            - -n
+            - {{ .Release.Namespace | quote }}
+            - --listen-addr
+            - 0.0.0.0:{{ .Values.kubedock.port }}
+            - --service-account-token={{ .Values.kubedock.serviceAccountToken }}
+            - --service-account
+            - {{ .Values.kubedock.podServiceAccount | quote }}
+            - --pull-policy
+            - {{ .Values.kubedock.pullPolicy | quote }}
+            - --reapmax={{ .Values.kubedock.reapmax }}
+            - --verbosity
+            - {{ .Values.kubedock.verbosity | quote }}
+            {{- if .Values.kubedock.namedVolumes }}
+            - --named-volumes={{ .Values.kubedock.namedVolumes }}
+            - --named-volume-size={{ .Values.kubedock.namedVolumeSize }}
+            {{- end }}
+            {{- if .Values.kubedock.memoryAsLimit }}
+            - --memory-as-limit
+            {{- end }}
+            {{- if .Values.kubedock.reverseProxy }}
+            - --reverse-proxy
+            {{- end }}
+            {{- if .Values.kubedock.lock.enabled }}
+            - --lock
+            {{- end }}
+            {{- if .Values.kubedock.preArchive }}
+            - --pre-archive
+            {{- end }}
+            {{- range .Values.kubedock.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.kubedock.port }}
+          readinessProbe:
+            httpGet:
+              path: /_ping
+              port: api
+          livenessProbe:
+            httpGet:
+              path: /_ping
+              port: api
+          resources:
+            {{- toYaml .Values.kubedock.resources | nindent 12 }}
+      {{- with .Values.kubedock.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.kubedock.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.kubedock.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
