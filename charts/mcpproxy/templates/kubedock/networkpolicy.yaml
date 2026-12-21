@@ -25,15 +25,12 @@ spec:
         - port: {{ .Values.kubedock.port }}
           protocol: TCP
   egress:
-    # Kubernetes API server: the `kubernetes` service lives in the default
-    # namespace on RKE2 (kube-system on vanilla installs), so allow both.
+    # Kubernetes API server. The `kubernetes` service has no pod endpoints
+    # (kube-proxy DNATs to the nodes), so namespaceSelector cannot match its
+    # ClusterIP - use ipBlock on the cluster service CIDR instead.
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: default
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
+        - ipBlock:
+            cidr: {{ .Values.kubedock.networkPolicy.serviceCIDR }}
       ports:
         - port: 443
           protocol: TCP
