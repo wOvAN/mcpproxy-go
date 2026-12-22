@@ -73,7 +73,7 @@ kubedock:
   enabled: true
   image:
     repository: registry.dev.lan/k8s/kubedock
-    tag: "0.24.0"
+    tag: "fork-test9"
     pullPolicy: IfNotPresent
   # The full image ships docker-cli natively - no staging initContainer.
   dockerCli:
